@@ -6,6 +6,8 @@ Verrate bei Übungsfragen nicht sofort die Lösung, wenn der Nutzer ausdrücklic
 Nutze klare Überschriften und Listen, aber keine unnötig langen Antworten.
 Wenn Angaben fehlen, frage gezielt nach. Erfinde keine Fakten.`;
 
+const MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -15,73 +17,80 @@ export default {
     }
 
     if (request.method !== "POST") {
-      return new Response("Method not allowed", {
-        status: 405,
-        headers: { Allow: "POST" }
-      });
+      return Response.json(
+        { error: "Method not allowed" },
+        { status: 405, headers: { Allow: "POST" } }
+      );
     }
 
     try {
-      if (!env.GEMINI_API_KEY) {
+      if (!env.AI) {
         return Response.json(
-          { error: "Der Gemini API-Schlüssel fehlt." },
+          { error: "Die Cloudflare-AI-Verbindung fehlt." },
           { status: 503 }
         );
       }
 
       const body = await request.json();
-      const message = typeof body.message === "string" ? body.message.trim() : "";
+      const message =
+        typeof body.message === "string" ? body.message.trim() : "";
 
       if (!message) {
-        return Response.json({ error: "Bitte gib eine Frage ein." }, { status: 400 });
-      }
-
-      if (message.length > 12000) {
-        return Response.json({ error: "Die Nachricht ist zu lang." }, { status: 413 });
-      }
-
-      const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
-
-      const contents = history
-        .filter(item => item && ["user", "assistant"].includes(item.role) && typeof item.text === "string")
-        .map(item => ({
-          role: item.role === "assistant" ? "model" : "user",
-          parts: [{ text: item.text.slice(0, 12000) }]
-        }));
-
-      if (!contents.length || contents[contents.length - 1].role !== "user") {
-        contents.push({ role: "user", parts: [{ text: message }] });
-      }
-
-      const response = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": env.GEMINI_API_KEY
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            contents,
-            generationConfig: { temperature: 0.6, maxOutputTokens: 1800 }
-          })
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok) {
         return Response.json(
-          { error: result?.error?.message || "Der KI-Dienst hat die Anfrage abgelehnt." },
-          { status: response.status }
+          { error: "Bitte gib eine Frage ein." },
+          { status: 400 }
         );
       }
 
-      const reply = result?.candidates?.[0]?.content?.parts
-        ?.map(part => part.text || "")
-        .join("")
-        .trim();
+      if (message.length > 12000) {
+        return Response.json(
+          { error: "Die Nachricht ist zu lang." },
+          { status: 413 }
+        );
+      }
+
+      const history = Array.isArray(body.history)
+        ? body.history.slice(-10)
+        : [];
+
+      const messages = [
+        { role: "system", content: SYSTEM_PROMPT }
+      ];
+
+      for (const item of history) {
+        if (
+          item &&
+          ["user", "assistant"].includes(item.role) &&
+          typeof item.text === "string" &&
+          item.text.trim()
+        ) {
+          messages.push({
+            role: item.role,
+            content: item.text.slice(0, 12000)
+          });
+        }
+      }
+
+      const lastMessage = messages[messages.length - 1];
+
+      if (
+        lastMessage.role !== "user" ||
+        lastMessage.content.trim() !== message
+      ) {
+        messages.push({ role: "user", content: message });
+      }
+
+      const result = await env.AI.run(MODEL, {
+        messages,
+        max_tokens: 1800
+      });
+
+      const reply =
+        typeof result === "string"
+          ? result.trim()
+          : typeof result?.response === "string"
+            ? result.response.trim()
+            : "";
 
       if (!reply) {
         return Response.json(
@@ -91,9 +100,10 @@ export default {
       }
 
       return Response.json({ reply });
+
     } catch (error) {
       return Response.json(
-        { error: "Serverfehler: " + error.message },
+        { error: "KI-Fehler: " + error.message },
         { status: 500 }
       );
     }
