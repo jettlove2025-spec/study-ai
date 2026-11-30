@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import {
   GraduationCap, LayoutDashboard, MessageCircle, Layers, BookOpen,
   FileText, Brain, AudioLines, Settings, Menu, Plus, Send, Sparkles,
-  Paperclip, Mic, ChevronRight, PanelLeftClose, Zap, Globe2
+  Paperclip, ChevronRight, Globe2, Download, Copy, Check
 } from "lucide-react";
 import "./style.css";
 
@@ -97,6 +97,13 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
 
+  // Lernzettel
+  const [notesTopic, setNotesTopic] = useState("");
+  const [notesLength, setNotesLength] = useState("Mittel");
+  const [notesResult, setNotesResult] = useState("");
+  const [notesError, setNotesError] = useState("");
+  const [copied, setCopied] = useState(false);
+
   const suggestions = [
     "Erkläre mir die Photosynthese einfach",
     "Erstelle einen Lernzettel über Elektrizität",
@@ -150,9 +157,71 @@ function App() {
     }
   }
 
+  // Lernzettel mit der vorhandenen KI-Schnittstelle erstellen
+  async function createNotes() {
+    const topic = notesTopic.trim();
+
+    if (!topic || busy) return;
+
+    setBusy(true);
+    setNotesError("");
+    setNotesResult("");
+
+    const lengthInstructions = {
+      Kurz: "Erstelle einen kurzen, kompakten Lernzettel.",
+      Mittel: "Erstelle einen ausführlichen, aber übersichtlichen Lernzettel.",
+      Ausführlich: "Erstelle einen sehr ausführlichen Lernzettel mit detaillierten Erklärungen und Beispielen."
+    };
+
+    const message = `Erstelle einen hochwertigen Lernzettel zum Thema: ${topic}
+
+Länge: ${lengthInstructions[notesLength]}
+
+Anforderungen:
+- Verwende eine klare Hauptüberschrift.
+- Gliedere den Lernzettel mit sinnvollen Zwischenüberschriften.
+- Erkläre alle wichtigen Inhalte verständlich und Schritt für Schritt.
+- Hebe wichtige Begriffe und Definitionen fett hervor.
+- Verwende übersichtliche Aufzählungen.
+- Ergänze passende Beispiele, wenn sie hilfreich sind.
+- Füge am Ende einen Abschnitt "Das musst du wissen" mit den wichtigsten Punkten hinzu.
+- Beende den Lernzettel mit einem kurzen Merksatz.
+- Antworte auf Deutsch und verwende Markdown-Formatierung.`;
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          message,
+          history: []
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Der Lernzettel konnte nicht erstellt werden.");
+      }
+
+      setNotesResult(data.reply || "");
+
+    } catch (error) {
+      setNotesError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function chooseTool(title) {
+    if (title === "Lernzettel") {
+      setActive("Lernzettel");
+      return;
+    }
+
     const prompts = {
-      "Lernzettel": "Erstelle mir einen übersichtlichen Lernzettel zu: ",
       "Karteikarten": "Erstelle 10 Frage-Antwort-Karteikarten zu: ",
       "Übungsschulaufgaben": "Erstelle eine realistische Übungsschulaufgabe mit Lösungen zum Thema: ",
       "Quiz": "Erstelle ein Quiz mit 10 Fragen zum Thema: "
@@ -163,6 +232,16 @@ function App() {
     setTimeout(() => {
       document.getElementById("chat-input")?.focus();
     }, 0);
+  }
+
+  async function copyNotes() {
+    try {
+      await navigator.clipboard.writeText(notesResult);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setNotesError("Kopieren ist auf diesem Gerät gerade nicht möglich.");
+    }
   }
 
   const nav = [
@@ -199,6 +278,7 @@ function App() {
           className="new-chat"
           onClick={() => {
             setMessages([]);
+            setPrompt("");
             setActive("AI Chat");
             setMobileMenu(false);
           }}
@@ -402,7 +482,7 @@ function App() {
             </div>
 
             <div className="footer-note">
-              <Zap size={14} />
+              <Sparkles size={14} />
               Study AI befindet sich im Aufbau. Weitere Funktionen folgen Schritt für Schritt.
             </div>
 
@@ -510,36 +590,84 @@ function App() {
 
           </section>
 
-        ) : (
+        ) : active === "Lernzettel" ? (
 
-          <section className="placeholder-page content-width">
-            <div className="tool-icon large">
-              <AudioLines size={24} />
+          <section className="content-width" style={{ padding: "32px 24px" }}>
+
+            <div className="chat-title">
+              <div className="tool-icon large">
+                <BookOpen size={23} />
+              </div>
+
+              <div>
+                <h1>KI-Lernzettel</h1>
+                <p>
+                  Erstelle in Sekunden einen verständlichen Lernzettel zu deinem Thema.
+                </p>
+              </div>
             </div>
 
-            <div className="eyebrow">IN ENTWICKLUNG</div>
+            <div className="quick-prompt" style={{ marginTop: 28 }}>
+              <div className="prompt-heading">
+                <Sparkles size={17} />
+                <b>Dein persönlicher Lernzettel</b>
+                <span>Powered by Study AI</span>
+              </div>
 
-            <h1>{active}</h1>
+              <label htmlFor="notes-topic" style={{ display: "block", margin: "18px 0 8px", fontWeight: 600 }}>
+                Welches Thema möchtest du lernen?
+              </label>
 
-            <p>
-              Dieser Bereich wird als Nächstes entwickelt.
-              Du kannst den AI Chat aber bereits ausprobieren.
-            </p>
+              <textarea
+                id="notes-topic"
+                value={notesTopic}
+                onChange={e => setNotesTopic(e.target.value)}
+                placeholder="Zum Beispiel: Elektrische Spannung, Photosynthese, Französische Revolution ..."
+                rows={3}
+                style={{ width: "100%", boxSizing: "border-box" }}
+              />
 
-            <button
-              className="primary-btn"
-              onClick={() => setActive("AI Chat")}
-            >
-              Zum AI Chat <ChevronRight size={16} />
-            </button>
-          </section>
+              <label htmlFor="notes-length" style={{ display: "block", margin: "18px 0 8px", fontWeight: 600 }}>
+                Wie ausführlich soll dein Lernzettel sein?
+              </label>
 
-        )}
+              <select
+                id="notes-length"
+                value={notesLength}
+                onChange={e => setNotesLength(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "13px",
+                  borderRadius: "10px",
+                  background: "#171923",
+                  color: "white",
+                  border: "1px solid #343747",
+                  fontSize: "15px"
+                }}
+              >
+                <option value="Kurz">Kurz – das Wichtigste auf einen Blick</option>
+                <option value="Mittel">Mittel – übersichtlich und verständlich</option>
+                <option value="Ausführlich">Ausführlich – mit vielen Erklärungen</option>
+              </select>
 
-      </main>
-    </div>
-  );
-}
+              <div className="prompt-footer" style={{ marginTop: 20 }}>
+                <span>
+                  <BookOpen size={15} /> Automatisch mit KI erstellt
+                </span>
 
-createRoot(document.getElementById("root")).render(<App />);
-                
+                <button
+                  className="send-btn"
+                  onClick={createNotes}
+                  disabled={!notesTopic.trim() || busy}
+                  style={{ width: "auto", padding: "12px 20px", gap: 8 }}
+                >
+                  {busy ? "Erstelle ..." : "Lernzettel erstellen"}
+                  {!busy && <Sparkles size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {notesError && (
+              <div className="quick-prompt" style={{ marginTop: 20 }}>
+                <p style={{ color: "#ff7777" }}>{notesError}</p>
+            
