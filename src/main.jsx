@@ -24,7 +24,9 @@ function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message })
     });
+
     if (!response.ok) throw new Error("KI-Anfrage fehlgeschlagen.");
+
     const data = await response.json();
     return data.reply || data.response || data.text || "Keine Antwort erhalten.";
   }
@@ -39,6 +41,7 @@ function App() {
 
   async function send() {
     if (!input.trim() || loading) return;
+
     const question = input.trim();
     const context = fileContext();
     const fullQuestion = context
@@ -58,18 +61,20 @@ function App() {
         content: "Fehler: " + e.message
       }]);
     }
+
     setLoading(false);
   }
 
   async function generate(type) {
     if (!topic.trim() || loading) return;
+
     setLoading(true);
     setResult("");
 
     const prompts = {
       "Lernzettel": `Erstelle einen ausführlichen, übersichtlichen Lernzettel zum Thema: ${topic}. Erkläre alle wichtigen Begriffe und Zusammenhänge verständlich mit Beispielen.`,
       "Quiz": `Erstelle ein Quiz mit 10 Fragen zum Thema ${topic}. Gib die Lösungen erst am Ende aus.`,
-      "Schulaufgabe": `Erstelle eine realistische Schulaufgabe zum Thema ${topic}, mit verschiedenen Schwierigkeitsstufen und einer Musterlösung am Ende.`,
+      "Schulaufgaben": `Erstelle eine realistische Schulaufgabe zum Thema ${topic}, mit verschiedenen Schwierigkeitsstufen und einer Musterlösung am Ende.`,
       "Erklärung": `Erkläre mir ${topic} Schritt für Schritt, anschaulich und leicht verständlich.`
     };
 
@@ -82,32 +87,40 @@ function App() {
     } catch (e) {
       setResult("Fehler: " + e.message);
     }
+
     setLoading(false);
   }
 
   async function makeCards() {
     if (!topic.trim() || loading) return;
+
     setLoading(true);
+
     try {
       const answer = await askAI(
         `Erstelle 10 Karteikarten zum Thema ${topic}. Antworte ausschließlich als JSON-Array mit Objekten im Format {"question":"Frage","answer":"Antwort"}.`
       );
+
       const match = answer.match(/\[[\s\S]*\]/);
       if (!match) throw new Error("Karteikarten konnten nicht gelesen werden.");
+
       setCards(JSON.parse(match[0]));
       setCardIndex(0);
       setShowAnswer(false);
     } catch (e) {
       setResult("Fehler: " + e.message);
     }
+
     setLoading(false);
   }
 
   function addFiles(event) {
     const selected = Array.from(event.target.files || []);
+
     selected.forEach(file => {
-      if (file.size > 2 * 1024 * 1024) {
-        alert(file.name + " ist größer als 2 MB.");
+      // Upload-Limit: 20 MB pro Datei
+      if (file.size > 20 * 1024 * 1024) {
+        alert(file.name + " ist größer als 20 MB.");
         return;
       }
 
@@ -120,6 +133,7 @@ function App() {
       }
 
       const reader = new FileReader();
+
       reader.onload = () => {
         setFiles(old => [
           ...old,
@@ -132,8 +146,11 @@ function App() {
         ]);
       };
 
-      if (isText) reader.readAsText(file);
-      else reader.readAsDataURL(file);
+      if (isText) {
+        reader.readAsText(file);
+      } else {
+        reader.readAsDataURL(file);
+      }
     });
 
     event.target.value = "";
@@ -148,7 +165,9 @@ function App() {
       alert("Sprachausgabe wird nicht unterstützt.");
       return;
     }
+
     window.speechSynthesis.cancel();
+
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "de-DE";
     window.speechSynthesis.speak(utterance);
@@ -161,11 +180,20 @@ function App() {
       if (line.startsWith("# ")) return <h1 key={i}>{line.slice(2)}</h1>;
       if (line.startsWith("- ") || line.startsWith("* "))
         return <p key={i}>• {line.slice(2)}</p>;
+
       return <p key={i}>{line.replace(/\*\*/g, "")}</p>;
     });
   }
 
-  const pages = ["Start", "AI Chat", "Lernzettel", "Quiz", "Schulaufgaben", "Karteikarten", "Live Tutor"];
+  const pages = [
+    "Start",
+    "AI Chat",
+    "Lernzettel",
+    "Quiz",
+    "Schulaufgaben",
+    "Karteikarten",
+    "Live Tutor"
+  ];
 
   return (
     <div className="app">
@@ -192,6 +220,7 @@ function App() {
             <p className="eyebrow">DEIN PERSÖNLICHER LERNASSISTENT</p>
             <h1>Lernen. Verstehen. <span>Durchstarten.</span></h1>
             <p>Alles, was du für deinen Schulerfolg brauchst – an einem Ort.</p>
+
             <div className="tiles">
               {pages.slice(1).map(p => (
                 <button className="tile" key={p} onClick={() => setPage(p)}>
@@ -205,10 +234,11 @@ function App() {
         {page === "AI Chat" && (
           <section>
             <h1>AI Chat</h1>
-            <p>Stelle Fragen, lade Lernmaterial hoch und lass dir Dinge erklären.</p>
+            <p>Stelle Fragen und lade dein Lernmaterial hoch.</p>
 
             <div className="upload">
               <div className="upload-title">📎 Lernmaterial hochladen</div>
+
               <input
                 ref={fileRef}
                 type="file"
@@ -216,7 +246,10 @@ function App() {
                 multiple
                 onChange={addFiles}
               />
-              <small>Unterstützt: TXT, MD, CSV, JPG und JPEG · Max. 2 MB pro Datei</small>
+
+              <small>
+                Unterstützt: TXT, MD, CSV, JPG und JPEG · Max. 20 MB pro Datei
+              </small>
 
               {files.map(f => (
                 <div className="file-item" key={f.id}>
@@ -226,7 +259,12 @@ function App() {
               ))}
 
               {files.filter(f => f.image).map(f => (
-                <img className="uploaded-image" key={f.id} src={f.image} alt={f.name} />
+                <img
+                  className="uploaded-image"
+                  key={f.id}
+                  src={f.image}
+                  alt={f.name}
+                />
               ))}
             </div>
 
@@ -234,7 +272,11 @@ function App() {
               {messages.map((m, i) => (
                 <article className={m.role === "user" ? "user" : "assistant"} key={i}>
                   <b>{m.role === "user" ? "Du" : "Study AI"}</b>
-                  <div className="formatted">{renderText(m.content)}</div>
+
+                  <div className="formatted">
+                    {renderText(m.content)}
+                  </div>
+
                   {m.role === "assistant" && (
                     <button className="small-button" onClick={() => speak(m.content)}>
                       🔊 Vorlesen
@@ -242,7 +284,12 @@ function App() {
                   )}
                 </article>
               ))}
-              {loading && <article className="assistant">Study AI denkt nach ...</article>}
+
+              {loading && (
+                <article className="assistant">
+                  Study AI denkt nach ...
+                </article>
+              )}
             </div>
 
             <div className="composer">
@@ -252,7 +299,10 @@ function App() {
                 onKeyDown={e => e.key === "Enter" && send()}
                 placeholder="Stelle deine Lernfrage ..."
               />
-              <button onClick={send} disabled={loading}>Senden ➤</button>
+
+              <button onClick={send} disabled={loading}>
+                Senden ➤
+              </button>
             </div>
           </section>
         )}
@@ -260,20 +310,28 @@ function App() {
         {["Lernzettel", "Quiz", "Schulaufgaben", "Live Tutor"].includes(page) && (
           <section>
             <h1>{page}</h1>
+
             <p>
               {page === "Live Tutor"
                 ? "Lass dir ein Thema Schritt für Schritt erklären."
                 : "Erstelle mit Study AI dein persönliches Lernmaterial."}
             </p>
+
             <label>Was möchtest du lernen?</label>
+
             <input
               value={topic}
               onChange={e => setTopic(e.target.value)}
               placeholder="z. B. Elektrische Spannung"
             />
-            <button onClick={() => generate(page === "Live Tutor" ? "Erklärung" : page)} disabled={loading}>
+
+            <button
+              onClick={() => generate(page === "Live Tutor" ? "Erklärung" : page)}
+              disabled={loading}
+            >
               {loading ? "Wird erstellt ..." : "✦ Jetzt erstellen"}
             </button>
+
             {result && (
               <div className="result">
                 <div className="formatted">{renderText(result)}</div>
@@ -287,11 +345,13 @@ function App() {
           <section>
             <h1>Karteikarten</h1>
             <p>Erstelle automatisch Karteikarten mit KI.</p>
+
             <input
               value={topic}
               onChange={e => setTopic(e.target.value)}
               placeholder="Thema eingeben ..."
             />
+
             <button onClick={makeCards} disabled={loading}>
               {loading ? "Erstelle ..." : "Karteikarten erstellen"}
             </button>
@@ -299,19 +359,31 @@ function App() {
             {cards.length > 0 && (
               <div className="flash">
                 <small>{cardIndex + 1} / {cards.length}</small>
-                <h2>{showAnswer ? cards[cardIndex].answer : cards[cardIndex].question}</h2>
+
+                <h2>
+                  {showAnswer
+                    ? cards[cardIndex].answer
+                    : cards[cardIndex].question}
+                </h2>
+
                 <button onClick={() => setShowAnswer(!showAnswer)}>
                   {showAnswer ? "Frage anzeigen" : "Antwort anzeigen"}
                 </button>
+
                 <div className="row">
                   <button onClick={() => {
                     setCardIndex((cardIndex - 1 + cards.length) % cards.length);
                     setShowAnswer(false);
-                  }}>← Zurück</button>
+                  }}>
+                    ← Zurück
+                  </button>
+
                   <button onClick={() => {
                     setCardIndex((cardIndex + 1) % cards.length);
                     setShowAnswer(false);
-                  }}>Weiter →</button>
+                  }}>
+                    Weiter →
+                  </button>
                 </div>
               </div>
             )}
@@ -325,3 +397,4 @@ function App() {
 }
 
 createRoot(document.getElementById("root")).render(<App />);
+            
