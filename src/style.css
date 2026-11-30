@@ -55,3 +55,42 @@ h1{font-size:26px}
 .row button{flex:1}
 }
 </CodeBlock>
+
+.upload{
+  margin:18px 0;
+  padding:16px;
+  background:#191b27;
+  border:1px solid #494064;
+  border-radius:15px;
+}
+.upload-title{
+  color:#cbbaff;
+  font-size:18px;
+  font-weight:700;
+}
+.upload input[type=file]{
+  display:block;
+  width:100%;
+  margin:12px 0;
+  font-size:14px;
+}
+.file-item{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:10px;
+  margin:7px 0;
+  background:#292b39;
+  border-radius:9px;
+  overflow-wrap:anywhere;
+}
+.file-item button{
+  padding:7px 10px;
+  background:#713744;
+  font-size:12px;
+}
+.upload small{
+  color:#b9a7ef;
+}
+
