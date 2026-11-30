@@ -12,15 +12,15 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (url.pathname !== "/api/chat") {
-      return new Response("Not found", { status: 404 });
-    }
+    
 
     if (request.method !== "POST") {
       return Response.json(
         { error: "Method not allowed" },
         { status: 405, headers: { Allow: "POST" } }
       );
+    }if (url.pathname !== "/api/chat") {
+  return env.ASSETS.fetch(request);
     }
 
     try {
