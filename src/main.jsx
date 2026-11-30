@@ -3,294 +3,325 @@ import React, { useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 
-const tools = ["Übersicht","AI Chat","Live Tutor","Lernzettel","Karteikarten","Quiz","Schulaufgaben","Lernplan"];
+function App() {
+  const [page, setPage] = useState("Start");
+  const [messages, setMessages] = useState([
+    { role: "assistant", content: "Hey! Ich bin Study AI. Was möchtest du heute lernen?" }
+  ]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [topic, setTopic] = useState("");
+  const [result, setResult] = useState("");
+  const [files, setFiles] = useState([]);
+  const [cards, setCards] = useState([]);
+  const [cardIndex, setCardIndex] = useState(0);
+  const [showAnswer, setShowAnswer] = useState(false);
+  const fileRef = useRef(null);
 
-async function askAI(message, history = []) {
-  const r = await fetch("/api/chat", {
-    method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({message,history})
-  });
-  const data = await r.json().catch(()=>({}));
-  if (!r.ok) throw new Error(data.error || `Serverfehler ${r.status}`);
-  const answer = data.reply || data.response || data.text || data.output;
-  if (typeof answer !== "string" || !answer.trim())
-    throw new Error("Die KI hat eine leere Antwort geliefert.");
-  return answer.trim();
-}
-
-function formatText(raw) {
-  const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  let html = esc(String(raw || ""));
-  html = html.replace(/^### (.*)$/gm,"<h3>$1</h3>")
-    .replace(/^## (.*)$/gm,"<h2>$1</h2>")
-    .replace(/^# (.*)$/gm,"<h1>$1</h1>")
-    .replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>")
-    .replace(/\*(.+?)\*/g,"<em>$1</em>")
-    .replace(/`([^`]+)`/g,"<code>$1</code>");
-  const lines=html.split("\n");
-  let out="",list=false;
-  for(const line of lines){
-    if(/^\s*[-*]\s+/.test(line)){
-      if(!list){out+="<ul>";list=true;}
-      out+="<li>"+line.replace(/^\s*[-*]\s+/,"")+"</li>";
-    }else{
-      if(list){out+="</ul>";list=false;}
-      if(line.trim()) out+=/^<h[1-3]>/.test(line)?line:"<p>"+line+"</p>";
-    }
-  }
-  if(list)out+="</ul>";
-  return out;
-}
-
-function App(){
-  const [page,setPage]=useState("Übersicht");
-  const [messages,setMessages]=useState([]);
-  const [input,setInput]=useState("");
-  const [loading,setLoading]=useState(false);
-  const [topic,setTopic]=useState("Elektrische Grundgrößen");
-  const [result,setResult]=useState("");
-  const [cards,setCards]=useState([]);
-  const [cardIndex,setCardIndex]=useState(0);
-  const [showAnswer,setShowAnswer]=useState(false);
-  const [boardTopic,setBoardTopic]=useState("Satz des Pythagoras");
-  const [voiceOn,setVoiceOn]=useState(false);
-  const [error,setError]=useState("");
-  const [files,setFiles]=useState([]);
-  const fileRef=useRef(null);
-
-  async function addFiles(event){
-    const selected=Array.from(event.target.files || []);
-    const allowed=["txt","md","csv"];
-    const additions=[];
-    for(const file of selected){
-      const ext=file.name.split(".").pop().toLowerCase();
-      if(!allowed.includes(ext)){
-        setError(file.name+": Aktuell werden TXT, MD und CSV direkt unterstützt. PDF, DOCX und Bilder kommen im nächsten Ausbau.");
-        continue;
-      }
-      if(file.size>2*1024*1024){
-        setError(file.name+": Die Datei ist größer als 2 MB.");
-        continue;
-      }
-      try{
-        const content=await file.text();
-        additions.push({
-          id:Date.now()+"-"+Math.random(),
-          name:file.name,
-          content:content.slice(0,30000)
-        });
-      }catch{
-        setError(file.name+": Datei konnte nicht gelesen werden.");
-      }
-    }
-    setFiles(old=>[...old,...additions]);
-    event.target.value="";
+  async function askAI(message) {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message })
+    });
+    if (!response.ok) throw new Error("KI-Anfrage fehlgeschlagen.");
+    const data = await response.json();
+    return data.reply || data.response || data.text || "Keine Antwort erhalten.";
   }
 
-  function removeFile(id){
-    setFiles(old=>old.filter(f=>f.id!==id));
+  function fileContext() {
+    return files.map(f =>
+      f.content
+        ? `Datei ${f.name}:\n${f.content}`
+        : `[Bilddatei ${f.name} wurde hochgeladen. Das aktuelle KI-Modell kann den Bildinhalt noch nicht lesen.]`
+    ).join("\n\n");
   }
 
-  function fileContext(){
-    if(!files.length)return "";
-    return "\n\nDIESE HOCHGELADENEN LERNMATERIALIEN SOLLST DU BERÜCKSICHTIGEN:\n"+
-      files.map(f=>"\n--- Datei: "+f.name+" ---\n"+f.content).join("\n");
-  }
+  async function send() {
+    if (!input.trim() || loading) return;
+    const question = input.trim();
+    const context = fileContext();
+    const fullQuestion = context
+      ? `Material:\n${context}\n\nFrage: ${question}`
+      : question;
 
-  async function send(text=input){
-    if(!text.trim() || loading)return;
-    const context=fileContext();
-    const question=text.trim()+(context?
-      "\n\nBitte beantworte meine Frage unter Berücksichtigung dieser Dateien:"+context:"");
-    const next=[...messages,{role:"user",text:text.trim()}];
-    setMessages(next);
+    setMessages(old => [...old, { role: "user", content: question }]);
     setInput("");
     setLoading(true);
-    setError("");
-    try{
-      const reply=await askAI(question,next.slice(-10));
-      setMessages(v=>[...v,{role:"assistant",text:reply}]);
-      if(voiceOn && "speechSynthesis" in window){
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(reply));
-      }
-    }catch(e){setError(e.message);}
-    finally{setLoading(false);}
+
+    try {
+      const answer = await askAI(fullQuestion);
+      setMessages(old => [...old, { role: "assistant", content: answer }]);
+    } catch (e) {
+      setMessages(old => [...old, {
+        role: "assistant",
+        content: "Fehler: " + e.message
+      }]);
+    }
+    setLoading(false);
   }
 
-  async function generate(kind){
+  async function generate(type) {
+    if (!topic.trim() || loading) return;
     setLoading(true);
-    setError("");
     setResult("");
-    try{
-      let prompt="";
-      if(kind==="Lernzettel")
-        prompt=`Erstelle einen übersichtlichen Lernzettel zum Thema "${topic}". Nutze Markdown-Überschriften, Listen und Formeln.`;
-      if(kind==="Quiz")
-        prompt=`Erstelle ein Quiz mit 8 Fragen zum Thema "${topic}" und gib die Lösungen am Ende an.`;
-      if(kind==="Schulaufgaben")
-        prompt=`Erstelle eine Übungsschulaufgabe zum Thema "${topic}" mit Punkten und Lösungen.`;
-      const answer=await askAI(prompt+fileContext());
+
+    const prompts = {
+      "Lernzettel": `Erstelle einen ausführlichen, übersichtlichen Lernzettel zum Thema: ${topic}. Erkläre alle wichtigen Begriffe und Zusammenhänge verständlich mit Beispielen.`,
+      "Quiz": `Erstelle ein Quiz mit 10 Fragen zum Thema ${topic}. Gib die Lösungen erst am Ende aus.`,
+      "Schulaufgabe": `Erstelle eine realistische Schulaufgabe zum Thema ${topic}, mit verschiedenen Schwierigkeitsstufen und einer Musterlösung am Ende.`,
+      "Erklärung": `Erkläre mir ${topic} Schritt für Schritt, anschaulich und leicht verständlich.`
+    };
+
+    try {
+      const context = fileContext();
+      const answer = await askAI(
+        (context ? `Material:\n${context}\n\n` : "") + prompts[type]
+      );
       setResult(answer);
-      setPage(kind);
-    }catch(e){setError(e.message);}
-    finally{setLoading(false);}
+    } catch (e) {
+      setResult("Fehler: " + e.message);
+    }
+    setLoading(false);
   }
 
-  async function makeCards(){
+  async function makeCards() {
+    if (!topic.trim() || loading) return;
     setLoading(true);
-    setError("");
-    try{
-      const raw=await askAI(
-        `Erstelle genau 10 Karteikarten zum Thema "${topic}". Nutze auch meine hochgeladenen Dateien. Antworte ausschließlich als JSON-Array mit "question" und "answer".`+fileContext()
+    try {
+      const answer = await askAI(
+        `Erstelle 10 Karteikarten zum Thema ${topic}. Antworte ausschließlich als JSON-Array mit Objekten im Format {"question":"Frage","answer":"Antwort"}.`
       );
-      const match=raw.match(/\[[\s\S]*\]/);
-      if(!match)throw new Error("Die KI hat keine gültigen Karteikarten geliefert. Bitte erneut versuchen.");
-      const parsed=JSON.parse(match[0]);
-      const valid=parsed.filter(x=>x.question&&x.answer);
-      if(!valid.length)throw new Error("Keine gültigen Karten gefunden.");
-      setCards(valid);
+      const match = answer.match(/\[[\s\S]*\]/);
+      if (!match) throw new Error("Karteikarten konnten nicht gelesen werden.");
+      setCards(JSON.parse(match[0]));
       setCardIndex(0);
       setShowAnswer(false);
-      setPage("Karteikarten");
-    }catch(e){setError(e.message);}
-    finally{setLoading(false);}
+    } catch (e) {
+      setResult("Fehler: " + e.message);
+    }
+    setLoading(false);
   }
 
-  function startMic(){
-    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(!SR){setError("Spracheingabe wird von deinem Browser nicht unterstützt.");return;}
-    const rec=new SR();
-    rec.lang="de-DE";
-    rec.onresult=e=>send(e.results[0][0].transcript);
-    rec.onerror=()=>setError("Mikrofon konnte nicht verwendet werden.");
-    rec.start();
+  function addFiles(event) {
+    const selected = Array.from(event.target.files || []);
+    selected.forEach(file => {
+      if (file.size > 2 * 1024 * 1024) {
+        alert(file.name + " ist größer als 2 MB.");
+        return;
+      }
+
+      const isText = /\.(txt|md|csv)$/i.test(file.name);
+      const isImage = /\.(jpg|jpeg)$/i.test(file.name) || file.type === "image/jpeg";
+
+      if (!isText && !isImage) {
+        alert("Nur TXT, MD, CSV und JPG/JPEG werden unterstützt.");
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        setFiles(old => [
+          ...old,
+          {
+            id: Date.now() + Math.random(),
+            name: file.name,
+            content: isText ? String(reader.result).slice(0, 30000) : "",
+            image: isImage ? reader.result : null
+          }
+        ]);
+      };
+
+      if (isText) reader.readAsText(file);
+      else reader.readAsDataURL(file);
+    });
+
+    event.target.value = "";
   }
 
-  const nav=<nav>{tools.map(t=>
-    <button key={t} className={page===t?"active":""} onClick={()=>setPage(t)}>{t}</button>
-  )}</nav>;
+  function removeFile(id) {
+    setFiles(old => old.filter(f => f.id !== id));
+  }
 
-  const board=boardTopic.toLowerCase().includes("pythag")?(
-    <svg viewBox="0 0 600 330">
-      <path d="M100 260 L100 65 L390 260 Z" fill="rgba(124,92,255,.13)" stroke="#a78bfa" strokeWidth="5"/>
-      <text x="75" y="165" fill="white" fontSize="24">a</text>
-      <text x="240" y="290" fill="white" fontSize="24">b</text>
-      <text x="255" y="145" fill="white" fontSize="24">c</text>
-      <text x="420" y="105" fill="#c4b5fd" fontSize="25">a² + b² = c²</text>
-    </svg>
-  ):(
-    <svg viewBox="0 0 600 330">
-      <rect x="55" y="40" width="490" height="250" rx="18" fill="#171a25" stroke="#a78bfa" strokeWidth="3"/>
-      <text x="300" y="150" textAnchor="middle" fill="white" fontSize="25">Study AI Tafel</text>
-      <text x="300" y="190" textAnchor="middle" fill="#c4b5fd" fontSize="18">{boardTopic}</text>
-    </svg>
+  function speak(text) {
+    if (!("speechSynthesis" in window)) {
+      alert("Sprachausgabe wird nicht unterstützt.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "de-DE";
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function renderText(text) {
+    return text.split("\n").map((line, i) => {
+      if (line.startsWith("### ")) return <h3 key={i}>{line.slice(4)}</h3>;
+      if (line.startsWith("## ")) return <h2 key={i}>{line.slice(3)}</h2>;
+      if (line.startsWith("# ")) return <h1 key={i}>{line.slice(2)}</h1>;
+      if (line.startsWith("- ") || line.startsWith("* "))
+        return <p key={i}>• {line.slice(2)}</p>;
+      return <p key={i}>{line.replace(/\*\*/g, "")}</p>;
+    });
+  }
+
+  const pages = ["Start", "AI Chat", "Lernzettel", "Quiz", "Schulaufgaben", "Karteikarten", "Live Tutor"];
+
+  return (
+    <div className="app">
+      <header>
+        <div className="brand">✦ Study AI</div>
+        <span className="status">● Dein KI-Lernassistent</span>
+      </header>
+
+      <nav>
+        {pages.map(p => (
+          <button
+            key={p}
+            className={page === p ? "active" : ""}
+            onClick={() => setPage(p)}
+          >
+            {p}
+          </button>
+        ))}
+      </nav>
+
+      <main>
+        {page === "Start" && (
+          <section>
+            <p className="eyebrow">DEIN PERSÖNLICHER LERNASSISTENT</p>
+            <h1>Lernen. Verstehen. <span>Durchstarten.</span></h1>
+            <p>Alles, was du für deinen Schulerfolg brauchst – an einem Ort.</p>
+            <div className="tiles">
+              {pages.slice(1).map(p => (
+                <button className="tile" key={p} onClick={() => setPage(p)}>
+                  ✦<br /><br />{p}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {page === "AI Chat" && (
+          <section>
+            <h1>AI Chat</h1>
+            <p>Stelle Fragen, lade Lernmaterial hoch und lass dir Dinge erklären.</p>
+
+            <div className="upload">
+              <div className="upload-title">📎 Lernmaterial hochladen</div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".txt,.md,.csv,.jpg,.jpeg,image/jpeg"
+                multiple
+                onChange={addFiles}
+              />
+              <small>Unterstützt: TXT, MD, CSV, JPG und JPEG · Max. 2 MB pro Datei</small>
+
+              {files.map(f => (
+                <div className="file-item" key={f.id}>
+                  <span>{f.image ? "🖼️ " : "📄 "}{f.name}</span>
+                  <button onClick={() => removeFile(f.id)}>Entfernen</button>
+                </div>
+              ))}
+
+              {files.filter(f => f.image).map(f => (
+                <img className="uploaded-image" key={f.id} src={f.image} alt={f.name} />
+              ))}
+            </div>
+
+            <div className="chat">
+              {messages.map((m, i) => (
+                <article className={m.role === "user" ? "user" : "assistant"} key={i}>
+                  <b>{m.role === "user" ? "Du" : "Study AI"}</b>
+                  <div className="formatted">{renderText(m.content)}</div>
+                  {m.role === "assistant" && (
+                    <button className="small-button" onClick={() => speak(m.content)}>
+                      🔊 Vorlesen
+                    </button>
+                  )}
+                </article>
+              ))}
+              {loading && <article className="assistant">Study AI denkt nach ...</article>}
+            </div>
+
+            <div className="composer">
+              <input
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                onKeyDown={e => e.key === "Enter" && send()}
+                placeholder="Stelle deine Lernfrage ..."
+              />
+              <button onClick={send} disabled={loading}>Senden ➤</button>
+            </div>
+          </section>
+        )}
+
+        {["Lernzettel", "Quiz", "Schulaufgaben", "Live Tutor"].includes(page) && (
+          <section>
+            <h1>{page}</h1>
+            <p>
+              {page === "Live Tutor"
+                ? "Lass dir ein Thema Schritt für Schritt erklären."
+                : "Erstelle mit Study AI dein persönliches Lernmaterial."}
+            </p>
+            <label>Was möchtest du lernen?</label>
+            <input
+              value={topic}
+              onChange={e => setTopic(e.target.value)}
+              placeholder="z. B. Elektrische Spannung"
+            />
+            <button onClick={() => generate(page === "Live Tutor" ? "Erklärung" : page)} disabled={loading}>
+              {loading ? "Wird erstellt ..." : "✦ Jetzt erstellen"}
+            </button>
+            {result && (
+              <div className="result">
+                <div className="formatted">{renderText(result)}</div>
+                <button onClick={() => speak(result)}>🔊 Vorlesen</button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {page === "Karteikarten" && (
+          <section>
+            <h1>Karteikarten</h1>
+            <p>Erstelle automatisch Karteikarten mit KI.</p>
+            <input
+              value={topic}
+              onChange={e => setTopic(e.target.value)}
+              placeholder="Thema eingeben ..."
+            />
+            <button onClick={makeCards} disabled={loading}>
+              {loading ? "Erstelle ..." : "Karteikarten erstellen"}
+            </button>
+
+            {cards.length > 0 && (
+              <div className="flash">
+                <small>{cardIndex + 1} / {cards.length}</small>
+                <h2>{showAnswer ? cards[cardIndex].answer : cards[cardIndex].question}</h2>
+                <button onClick={() => setShowAnswer(!showAnswer)}>
+                  {showAnswer ? "Frage anzeigen" : "Antwort anzeigen"}
+                </button>
+                <div className="row">
+                  <button onClick={() => {
+                    setCardIndex((cardIndex - 1 + cards.length) % cards.length);
+                    setShowAnswer(false);
+                  }}>← Zurück</button>
+                  <button onClick={() => {
+                    setCardIndex((cardIndex + 1) % cards.length);
+                    setShowAnswer(false);
+                  }}>Weiter →</button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+
+      <footer>Study AI · Lernen mit künstlicher Intelligenz</footer>
+    </div>
   );
-
-  return <div className="app">
-    <header>
-      <div className="brand">🎓 Study AI</div>
-      <span>Dein persönlicher Lernassistent</span>
-    </header>
-    {nav}
-    <main>
-      {page==="Übersicht"&&<section>
-        <h1>Willkommen bei Study AI</h1>
-        <p>Was möchtest du heute lernen?</p>
-        <div className="tiles">{tools.slice(1).map(t=>
-          <button className="tile" onClick={()=>setPage(t)} key={t}>{t} ↗</button>
-        )}</div>
-      </section>}
-
-      {page==="AI Chat"&&<section>
-        <h1>AI Chat</h1>
-
-        <div className="upload">
-          <div className="upload-title">📎 Deine Lernmaterialien</div>
-          <p>Füge mehrere TXT-, MD- oder CSV-Dateien hinzu.</p>
-          <input ref={fileRef} type="file" multiple accept=".txt,.md,.csv,text/plain,text/csv" onChange={addFiles}/>
-          {files.map(f=><div className="file-item" key={f.id}>
-            📄 {f.name}
-            <button onClick={()=>removeFile(f.id)}>Entfernen</button>
-          </div>)}
-          <small>{files.length} Dateien hinzugefügt</small>
-        </div>
-
-        <div className="chat">
-          {messages.map((m,i)=><article className={m.role} key={i}>
-            <b>{m.role==="user"?"Du":"Study AI"}</b>
-            <div className="formatted" dangerouslySetInnerHTML={{__html:formatText(m.text)}}/>
-          </article>)}
-          {loading&&<p className="muted">Study AI denkt nach …</p>}
-        </div>
-        <div className="composer">
-          <input value={input} onChange={e=>setInput(e.target.value)}
-            onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Stelle deine Lernfrage …"/>
-          <button disabled={loading} onClick={()=>send()}>Senden</button>
-        </div>
-      </section>}
-
-      {page==="Live Tutor"&&<section>
-        <h1>Live Tutor</h1>
-        <p>Stell eine Frage – der Tutor erklärt sie an der Tafel.</p>
-        <div className="board">
-          <div className="boardtop">✏️ Digitale Tafel</div>
-          {board}
-          <div className="boardcaption">{boardTopic}</div>
-        </div>
-        <input value={boardTopic} onChange={e=>setBoardTopic(e.target.value)}/>
-        <div className="row">
-          <button onClick={startMic}>🎙️ Sprechen</button>
-          <button onClick={()=>setVoiceOn(v=>!v)}>🔊 Sprache {voiceOn?"An":"Aus"}</button>
-        </div>
-        <div className="composer">
-          <input value={input} onChange={e=>setInput(e.target.value)} placeholder="Frag deinen Tutor …"/>
-          <button onClick={()=>send()}>Fragen</button>
-        </div>
-        {messages.slice(-4).map((m,i)=><article key={i}>
-          <b>{m.role==="user"?"Du":"Tutor"}</b>
-          <div className="formatted" dangerouslySetInnerHTML={{__html:formatText(m.text)}}/>
-        </article>)}
-      </section>}
-
-      {["Lernzettel","Quiz","Schulaufgaben"].includes(page)&&<section>
-        <h1>{page}</h1>
-        <label>Thema</label>
-        <input value={topic} onChange={e=>setTopic(e.target.value)}/>
-        <button disabled={loading} onClick={()=>generate(page)}>
-          {loading?"Wird erstellt …":page+" erstellen"}
-        </button>
-        {result&&<div className="result formatted" dangerouslySetInnerHTML={{__html:formatText(result)}}/>}
-      </section>}
-
-      {page==="Karteikarten"&&<section>
-        <h1>Karteikarten</h1>
-        <label>Thema</label>
-        <input value={topic} onChange={e=>setTopic(e.target.value)}/>
-        <button disabled={loading} onClick={makeCards}>Karteikarten erstellen</button>
-        {cards.length>0&&<div className="flash" onClick={()=>setShowAnswer(v=>!v)}>
-          <small>{showAnswer?"ANTWORT":"FRAGE"} · {cardIndex+1}/{cards.length}</small>
-          <h2>{showAnswer?cards[cardIndex].answer:cards[cardIndex].question}</h2>
-          <p>Tippen zum Umdrehen</p>
-          <div className="row">
-            <button onClick={e=>{e.stopPropagation();setCardIndex(v=>Math.max(0,v-1));setShowAnswer(false)}}>Zurück</button>
-            <button onClick={e=>{e.stopPropagation();setCardIndex(v=>(v+1)%cards.length);setShowAnswer(false)}}>Weiter</button>
-          </div>
-        </div>}
-      </section>}
-
-      {page==="Lernplan"&&<section>
-        <h1>Lernplan</h1>
-        <p>Plane deine nächste Lerneinheit.</p>
-        <input placeholder="Was möchtest du lernen?"/>
-      </section>}
-
-      {error&&<div className="error">⚠️ {error}<button onClick={()=>setError("")}>Schließen</button></div>}
-    </main>
-    <footer>Study AI · Lernen verständlich gemacht</footer>
-  </div>;
 }
 
-createRoot(document.getElementById("root")).render(<App/>);
-    
+createRoot(document.getElementById("root")).render(<App />);
