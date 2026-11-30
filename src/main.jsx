@@ -1,481 +1,278 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  GraduationCap, LayoutDashboard, MessageCircle, Layers,
-  BookOpen, FileText, Brain, AudioLines, Settings, Send,
-  Plus, Check, X, Mic, Volume2, Trash2, CalendarDays,
-  BarChart3, Sparkles, Menu, RotateCcw
-} from "lucide-react";
 import "./style.css";
 
-const nav = [
-  ["home", "Übersicht", LayoutDashboard],
-  ["chat", "AI Chat", MessageCircle],
-  ["tutor", "Live Tutor", AudioLines],
-  ["notes", "Lernzettel", FileText],
-  ["cards", "Karteikarten", Layers],
-  ["quiz", "Quiz", Brain],
-  ["exam", "Schulaufgaben", BookOpen],
-  ["plan", "Lernplan", CalendarDays],
-  ["stats", "Statistik", BarChart3],
-  ["settings", "Einstellungen", Settings]
-];
+const tools = ["Übersicht","AI Chat","Live Tutor","Lernzettel","Karteikarten","Quiz","Schulaufgaben","Lernplan"];
 
-const saved = (key, fallback) => {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
+const clean = s => String(s || "").replace(/```(?:json|markdown)?/gi,"").replace(/```/g,"").trim();
 
-function App() {
-  const [page, setPage] = useState("home");
-  const [subject, setSubject] = useState("Allgemein");
-  const [subjects, setSubjects] = useState(() =>
-    saved("subjects", ["Mathematik", "Deutsch", "Englisch", "Physik"])
-  );
-  const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [notes, setNotes] = useState("");
-  const [topic, setTopic] = useState("");
-  const [length, setLength] = useState("mittel");
-  const [cards, setCards] = useState([]);
-  const [index, setIndex] = useState(0);
-  const [flipped, setFlipped] = useState(false);
-  const [known, setKnown] = useState([]);
-  const [unknown, setUnknown] = useState([]);
-  const [round, setRound] = useState(1);
-  const [finished, setFinished] = useState(false);
-  const [quiz, setQuiz] = useState([]);
-  const [quizIndex, setQuizIndex] = useState(0);
-  const [quizScore, setQuizScore] = useState(0);
-  const [quizAnswer, setQuizAnswer] = useState(null);
-  const [quizFinished, setQuizFinished] = useState(false);
-  const [tasks, setTasks] = useState(() => saved("tasks", []));
-  const [taskInput, setTaskInput] = useState("");
-  const [language, setLanguage] = useState("Deutsch");
-  const [voiceText, setVoiceText] = useState("");
-  const [listening, setListening] = useState(false);
-  const [studyMinutes, setStudyMinutes] = useState(() => saved("minutes", 0));
-
-  useEffect(() => {
-    localStorage.setItem("subjects", JSON.stringify(subjects));
-    localStorage.setItem("tasks", JSON.stringify(tasks));
-    localStorage.setItem("minutes", JSON.stringify(studyMinutes));
-  }, [subjects, tasks, studyMinutes]);
-
-  async function askAI(message, history = []) {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message,
-        history: history.map(m => ({ role: m.role, text: m.text }))
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "KI-Fehler");
-    return data.reply;
-  }
-
-  async function generate(prompt) {
-    setLoading(true);
-    try {
-      return await askAI(prompt);
-    } catch (e) {
-      alert("Fehler: " + e.message);
-      return "";
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function send(text = input) {
-    if (!text.trim() || loading) return;
-    const updated = [...messages, { role: "user", text }];
-    setMessages(updated);
-    setInput("");
-    setPage("chat");
-    setLoading(true);
-    try {
-      const reply = await askAI(text, updated.slice(0, -1));
-      setMessages([...updated, { role: "assistant", text: reply }]);
-      setStudyMinutes(v => v + 1);
-    } catch (e) {
-      setMessages([...updated, { role: "assistant", text: "Fehler: " + e.message }]);
-    }
-    setLoading(false);
-  }
-
-  async function makeNotes() {
-    if (!topic.trim()) return;
-    const result = await generate(
-      `Erstelle einen Lernzettel für ${subject} zum Thema ${topic}. Länge: ${length}. Nutze Überschriften, Erklärungen, Beispiele und Merksätze. Antworte auf ${language}.`
-    );
-    setNotes(result);
-  }
-
-  async function makeCards() {
-    if (!topic.trim()) return;
-    const result = await generate(
-      `Erstelle 10 Karteikarten zu ${topic} im Fach ${subject}. Antworte ausschließlich als JSON-Array mit Objekten {"question":"Frage","answer":"Antwort"}. Kein Markdown.`
-    );
-    if (!result) return;
-    try {
-      const parsed = JSON.parse(result.replace(/```json|```/g, "").trim());
-      if (!Array.isArray(parsed) || !parsed.length) throw Error();
-      setCards(parsed.filter(c => c.question && c.answer));
-      setIndex(0);
-      setFlipped(false);
-      setKnown([]);
-      setUnknown([]);
-      setRound(1);
-      setFinished(false);
-    } catch {
-      alert("Die KI hat keine gültigen Karteikarten erstellt. Bitte versuche es erneut.");
-    }
-  }
-
-  function markCard(correct) {
-    const id = index;
-    const nextKnown = correct ? [...known, id] : known;
-    const nextUnknown = correct ? unknown : [...unknown, id];
-    setKnown(nextKnown);
-    setUnknown(nextUnknown);
-    setFlipped(false);
-
-    if (id + 1 < cards.length) {
-      setIndex(id + 1);
-    } else if (round === 1 && nextUnknown.length) {
-      setCards(old => old);
-      setIndex(nextUnknown[0]);
-      setUnknown([]);
-      setRound(2);
-      setCards(old => old);
-      setRetryQueue(nextUnknown);
-    } else {
-      setUnknown(nextUnknown);
-      setFinished(true);
-    }
-  }
-
-  const [retryQueue, setRetryQueue] = useState([]);
-
-  function nextCard() {
-    const next = retryQueue.filter(id => id > index);
-    if (next.length) {
-      setIndex(next[0]);
-    } else if (retryQueue.length && index !== retryQueue[0]) {
-      setIndex(retryQueue[0]);
-    } else {
-      setFinished(true);
-    }
-  }
-
-  async function makeQuiz() {
-    const result = await generate(
-      `Erstelle 10 Multiple-Choice-Fragen zum Thema ${topic || subject}. Antworte ausschließlich als JSON-Array. Format: [{"question":"Frage","options":["A","B","C","D"],"correct":0,"explanation":"Erklärung"}]. correct ist der Index der richtigen Antwort.`
-    );
-    if (!result) return;
-    try {
-      const data = JSON.parse(result.replace(/```json|```/g, "").trim());
-      setQuiz(data);
-      setQuizIndex(0);
-      setQuizScore(0);
-      setQuizAnswer(null);
-      setQuizFinished(false);
-    } catch {
-      alert("Quiz konnte nicht gelesen werden. Bitte erneut versuchen.");
-    }
-  }
-
-  function answerQuiz(i) {
-    if (quizAnswer !== null) return;
-    setQuizAnswer(i);
-    if (i === quiz[quizIndex].correct) setQuizScore(v => v + 1);
-  }
-
-  function nextQuestion() {
-    if (quizIndex + 1 < quiz.length) {
-      setQuizIndex(v => v + 1);
-      setQuizAnswer(null);
-    } else {
-      setQuizFinished(true);
-    }
-  }
-
-  async function makeExam() {
-    const result = await generate(
-      `Erstelle eine realistische Schulaufgabe im Fach ${subject} zum Thema ${topic || "wichtige Grundlagen"}. Mit Aufgaben, Punkten, Bearbeitungszeit und anschließendem Lösungsteil.`
-    );
-    if (result) {
-      setNotes(result);
-      setPage("exam");
-    }
-  }
-
-  function startVoice() {
-    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Speech) {
-      alert("Spracherkennung wird von diesem Browser nicht unterstützt. Nutze bitte Chrome oder den Textmodus.");
-      return;
-    }
-    const recognition = new Speech();
-    recognition.lang = language === "Deutsch" ? "de-DE" : "en-US";
-    recognition.onresult = e => {
-      const text = e.results[0][0].transcript;
-      setVoiceText(text);
-      send(text);
-      setListening(false);
-    };
-    recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
-    setListening(true);
-    recognition.start();
-  }
-
-  function speak(text) {
-    if (!("speechSynthesis" in window)) {
-      alert("Sprachausgabe wird nicht unterstützt.");
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language === "Deutsch" ? "de-DE" : "en-US";
-    window.speechSynthesis.speak(utterance);
-  }
-
-  function addTask() {
-    if (!taskInput.trim()) return;
-    setTasks([...tasks, { text: taskInput, done: false }]);
-    setTaskInput("");
-  }
-
-  const button = (text, fn, Icon) => (
-    <button onClick={fn} disabled={loading}>
-      {Icon && <Icon size={17} />} {text}
-    </button>
-  );
-
-  const field = (value, setter, placeholder) => (
-    <input value={value} onChange={e => setter(e.target.value)}
-      placeholder={placeholder} />
-  );
-
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <h2><GraduationCap /> Study AI</h2>
-        <nav>
-          {nav.map(([id, name, Icon]) => (
-            <button key={id} onClick={() => setPage(id)}
-              className={page === id ? "active" : ""}>
-              <Icon size={18} /> {name}
-            </button>
-          ))}
-        </nav>
-        <small>Dein persönlicher KI-Lernassistent</small>
-      </aside>
-
-      <main className="main-content">
-        <header>
-          <h2>{nav.find(n => n[0] === page)?.[1] || "Study AI"}</h2>
-          <span>✨ Study AI 2.0</span>
-        </header>
-
-        {page === "home" && <section>
-          <h1>Willkommen bei Study AI 👋</h1>
-          <p>Was möchtest du heute lernen?</p>
-          <div className="tool-grid">
-            {nav.slice(1, 8).map(([id, name, Icon]) => (
-              <button key={id} onClick={() => setPage(id)}>
-                <Icon /> {name}
-              </button>
-            ))}
-          </div>
-          <h2>Dein Lernfortschritt</h2>
-          <div className="stats">
-            <div><strong>{cards.length}</strong><small>Karteikarten</small></div>
-            <div><strong>{tasks.filter(t => t.done).length}</strong><small>Erledigte Ziele</small></div>
-            <div><strong>{studyMinutes}</strong><small>Lernminuten</small></div>
-          </div>
-        </section>}
-
-        {page === "chat" && <section>
-          <h1><MessageCircle /> AI Chat</h1>
-          <div className="messages">
-            {messages.map((m, i) => <article key={i} className={"message " + m.role}>
-              <b>{m.role === "user" ? "Du" : "Study AI"}</b>
-              <p>{m.text}</p>
-              {m.role === "assistant" && button("Vorlesen", () => speak(m.text), Volume2)}
-            </article>)}
-            {loading && <p>Study AI denkt nach ...</p>}
-          </div>
-          <div className="chat-input">
-            {field(input, setInput, "Stelle deine Lernfrage...")}
-            {button("Senden", () => send(), Send)}
-          </div>
-        </section>}
-
-        {page === "tutor" && <section>
-          <h1><AudioLines /> Dein persönlicher Live Tutor</h1>
-          <p>Sprich mit Study AI oder schreibe deine Frage.</p>
-          <div className="tutor-panel">
-            <div className="tutor-icon"><Brain size={48} /></div>
-            <h2>{listening ? "Ich höre dir zu ..." : "Bereit für deine Nachhilfestunde?"}</h2>
-            <p>Stelle Fragen und lass dir Themen Schritt für Schritt erklären.</p>
-            {button(listening ? "Mikrofon wird verwendet" : "Mit Tutor sprechen", startVoice, Mic)}
-            {field(input, setInput, "Oder schreibe deine Frage ...")}
-            {button("Frage senden", () => send(), Send)}
-          </div>
-          {messages.slice(-4).map((m, i) => <article className="message" key={i}>
-            <b>{m.role === "user" ? "Du" : "Tutor"}</b>
-            <p>{m.text}</p>
-            {m.role === "assistant" && button("Antwort vorlesen", () => speak(m.text), Volume2)}
-          </article>)}
-        </section>}
-
-        {page === "notes" && <section>
-          <h1><FileText /> Lernzettel erstellen</h1>
-          {field(topic, setTopic, "Thema eingeben ...")}
-          <select value={subject} onChange={e => setSubject(e.target.value)}>
-            {subjects.map(s => <option key={s}>{s}</option>)}
-          </select>
-          <select value={length} onChange={e => setLength(e.target.value)}>
-            <option value="kurz">Kurz</option>
-            <option value="mittel">Mittel</option>
-            <option value="ausführlich">Ausführlich</option>
-          </select>
-          {button("Lernzettel erstellen", makeNotes, Sparkles)}
-          {notes && <article className="output">
-            <pre>{notes}</pre>
-            {button("Lernzettel kopieren", () => navigator.clipboard.writeText(notes))}
-          </article>}
-        </section>}
-
-        {page === "cards" && <section>
-          <h1><Layers /> Karteikarten</h1>
-          {field(topic, setTopic, "Thema eingeben ...")}
-          {button("10 Karteikarten erstellen", makeCards, Sparkles)}
-          {cards.length > 0 && !finished && <div className="study-area">
-            <p>Karte {index + 1} von {cards.length} · Runde {round}</p>
-            <div className="progress"><div style={{width: `${((index + 1) / cards.length) * 100}%`}} /></div>
-            <div className="flashcard" onClick={() => setFlipped(!flipped)}>
-              <small>{flipped ? "ANTWORT" : "FRAGE · ANTIPPEN"}</small>
-              <h2>{flipped ? cards[index]?.answer : cards[index]?.question}</h2>
-            </div>
-            {flipped && <div className="answer-buttons">
-              {button("Nicht gewusst", () => markCard(false), X)}
-              {button("Gewusst", () => markCard(true), Check)}
-            </div>}
-          </div>}
-          {finished && <article className="output">
-            <h2>Einheit abgeschlossen!</h2>
-            <h1>{Math.round(known.length / Math.max(cards.length, 1) * 100)}%</h1>
-            <p>{known.length} von {cards.length} Karten gewusst.</p>
-            <p>Noch unsicher: {unknown.length}</p>
-            {button("Alle Karten erneut lernen", () => {
-              setIndex(0); setKnown([]); setUnknown([]);
-              setRound(1); setFinished(false);
-            }, RotateCcw)}
-          </article>}
-        </section>}
-
-        {page === "quiz" && <section>
-          <h1><Brain /> Quiz & Training</h1>
-          {field(topic, setTopic, "Thema für dein Quiz ...")}
-          {button("Quiz mit 10 Fragen erstellen", makeQuiz, Sparkles)}
-          {quiz.length > 0 && !quizFinished && <article className="output">
-            <p>Frage {quizIndex + 1} von {quiz.length}</p>
-            <h2>{quiz[quizIndex].question}</h2>
-            {quiz[quizIndex].options.map((option, i) => (
-              <button key={i} disabled={quizAnswer !== null}
-                className={quizAnswer === i ? "active" : ""}
-                onClick={() => answerQuiz(i)}>{option}</button>
-            ))}
-            {quizAnswer !== null && <>
-              <p>{quizAnswer === quiz[quizIndex].correct ? "Richtig! ✓" : "Leider falsch."}</p>
-              <p>{quiz[quizIndex].explanation}</p>
-              {button("Nächste Frage", nextQuestion, Plus)}
-            </>}
-          </article>}
-          {quizFinished && <h2>Ergebnis: {quizScore} von {quiz.length} richtig!</h2>}
-        </section>}
-
-        {page === "exam" && <section>
-          <h1><BookOpen /> Schulaufgaben</h1>
-          {field(topic, setTopic, "Thema für die Schulaufgabe ...")}
-          <select value={subject} onChange={e => setSubject(e.target.value)}>
-            {subjects.map(s => <option key={s}>{s}</option>)}
-          </select>
-          {button("Probeklausur erstellen", makeExam, Sparkles)}
-          {notes && <article className="output"><pre>{notes}</pre></article>}
-        </section>}
-
-        {page === "plan" && <section>
-          <h1><CalendarDays /> Dein Lernplan</h1>
-          <p>Lege deine Lernziele fest und hake sie ab.</p>
-          <div className="chat-input">
-            {field(taskInput, setTaskInput, "Neues Lernziel ...")}
-            {button("Hinzufügen", addTask, Plus)}
-          </div>
-          {tasks.map((t, i) => <article className="task" key={i}>
-            <label>
-              <input type="checkbox" checked={t.done}
-                onChange={() => setTasks(tasks.map((x, j) =>
-                  j === i ? {...x, done: !x.done} : x
-                ))} />
-              <span>{t.text}</span>
-            </label>
-            <button onClick={() => setTasks(tasks.filter((_, j) => j !== i))}>
-              <Trash2 size={16}/>
-            </button>
-          </article>)}
-          <p>{tasks.filter(t => t.done).length} von {tasks.length} Zielen erledigt</p>
-        </section>}
-
-        {page === "stats" && <section>
-          <h1><BarChart3 /> Deine Statistik</h1>
-          <div className="stats">
-            <div><strong>{studyMinutes}</strong><small>Lernminuten</small></div>
-            <div><strong>{cards.length}</strong><small>Karteikarten erstellt</small></div>
-            <div><strong>{tasks.filter(t => t.done).length}</strong><small>Ziele geschafft</small></div>
-          </div>
-          <h2>Aufgabenfortschritt</h2>
-          <p>{tasks.length ? Math.round(tasks.filter(t => t.done).length / tasks.length * 100) : 0}% deiner Lernziele erledigt</p>
-        </section>}
-
-        {page === "settings" && <section>
-          <h1><Settings /> Einstellungen</h1>
-          <h3>Sprache</h3>
-          <select value={language} onChange={e => setLanguage(e.target.value)}>
-            <option>Deutsch</option>
-            <option>English</option>
-          </select>
-          <h3>Fächer verwalten</h3>
-          {field(topic, setTopic, "Neues Fach ...")}
-          {button("Fach hinzufügen", () => {
-            if (topic.trim() && !subjects.includes(topic.trim())) {
-              setSubjects([...subjects, topic.trim()]);
-              setTopic("");
-            }
-          }, Plus)}
-          {subjects.map(s => <article className="task" key={s}>
-            {s}
-            <button onClick={() => setSubjects(subjects.filter(x => x !== s))}>
-              <Trash2 size={16}/>
-            </button>
-          </article>)}
-        </section>}
-
-        {loading && <p className="loading">Study AI arbeitet ...</p>}
-      </main>
-    </div>
-  );
+async function askAI(message, history = []) {
+  const r = await fetch("/api/chat", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({message,history})
+  });
+  const data = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(data.error || `Serverfehler ${r.status}`);
+  const answer = data.reply || data.response || data.text || data.output;
+  if (typeof answer !== "string" || !answer.trim())
+    throw new Error("Die KI hat eine leere Antwort geliefert. Bitte erneut versuchen.");
+  return answer.trim();
 }
 
-createRoot(document.getElementById("root")).render(<App />);
-                     
+function formatText(raw) {
+  const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  let html = esc(clean(raw));
+  html = html.replace(/^### (.*)$/gm,"<h3>$1</h3>")
+    .replace(/^## (.*)$/gm,"<h2>$1</h2>")
+    .replace(/^# (.*)$/gm,"<h1>$1</h1>")
+    .replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g,"<em>$1</em>")
+    .replace(/`([^`]+)`/g,"<code>$1</code>");
+
+  const lines = html.split("\n");
+  let out = "", inList = false;
+  for (const line of lines) {
+    if (/^\s*[-*]\s+/.test(line)) {
+      if (!inList) { out += "<ul>"; inList = true; }
+      out += "<li>" + line.replace(/^\s*[-*]\s+/,"") + "</li>";
+    } else {
+      if (inList) { out += "</ul>"; inList = false; }
+      if (/^\s*\d+\.\s+/.test(line))
+        out += "<p>• " + line.replace(/^\s*\d+\.\s+/,"") + "</p>";
+      else if (line.trim())
+        out += /^<h[1-3]>/.test(line) ? line : "<p>" + line + "</p>";
+    }
+  }
+  if (inList) out += "</ul>";
+  return out;
+}
+
+function App(){
+  const [page,setPage]=useState("Übersicht");
+  const [messages,setMessages]=useState([]);
+  const [input,setInput]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [topic,setTopic]=useState("Elektrische Grundgrößen");
+  const [result,setResult]=useState("");
+  const [cards,setCards]=useState([]);
+  const [cardIndex,setCardIndex]=useState(0);
+  const [showAnswer,setShowAnswer]=useState(false);
+  const [boardTopic,setBoardTopic]=useState("Satz des Pythagoras");
+  const [voiceOn,setVoiceOn]=useState(false);
+  const [error,setError]=useState("");
+
+  async function send(text=input){
+    if(!text.trim() || loading) return;
+    const next=[...messages,{role:"user",text:text.trim()}];
+    setMessages(next);
+    setInput("");
+    setLoading(true);
+    setError("");
+    try{
+      const reply=await askAI(text,next.slice(-10));
+      setMessages(v=>[...v,{role:"assistant",text:reply}]);
+      if(voiceOn && "speechSynthesis" in window){
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(reply));
+      }
+    }catch(e){setError(e.message);}
+    finally{setLoading(false);}
+  }
+
+  async function generate(kind){
+    setLoading(true);
+    setError("");
+    setResult("");
+    try{
+      let prompt="";
+      if(kind==="Lernzettel")
+        prompt=`Erstelle einen fachlich korrekten, übersichtlichen Lernzettel auf Deutsch zum Thema "${topic}". Nutze Markdown-Überschriften (#, ##), kurze Absätze, Listen und korrekt erklärte Formeln.`;
+      if(kind==="Quiz")
+        prompt=`Erstelle ein Quiz mit 8 Fragen zum Thema "${topic}". Nummeriere die Fragen und gib die Lösungen gesammelt am Ende an.`;
+      if(kind==="Schulaufgaben")
+        prompt=`Erstelle eine realistische Übungsschulaufgabe zum Thema "${topic}" mit Aufgaben, Punkten und vollständigen Lösungen am Ende.`;
+      const answer=await askAI(prompt);
+      setResult(answer);
+      setPage(kind);
+    }catch(e){setError(e.message);}
+    finally{setLoading(false);}
+  }
+
+  async function makeCards(){
+    setLoading(true);
+    setError("");
+    try{
+      const raw=await askAI(`Erstelle genau 10 Karteikarten zum Thema "${topic}". Antworte ausschließlich als JSON-Array. Jede Karte hat die Felder "question" und "answer". Beispiel: [{"question":"Frage","answer":"Antwort"}]`);
+      let parsed;
+      try{
+        const match=clean(raw).match(/\[[\s\S]*\]/);
+        if(!match) throw new Error("Kein JSON-Array gefunden");
+        parsed=JSON.parse(match[0]);
+      }catch{
+        const lines=clean(raw).split("\n").filter(x=>x.trim());
+        parsed=lines.slice(0,10).map((x,i)=>({question:`Karte ${i+1}`,answer:x}));
+      }
+      const valid=Array.isArray(parsed)
+        ?parsed.filter(x=>x&&(x.question||x.front)&&(x.answer||x.back))
+          .map(x=>({question:x.question||x.front,answer:x.answer||x.back}))
+        :[];
+      if(!valid.length) throw new Error("Die KI-Antwort enthielt keine verwendbaren Karteikarten.");
+      setCards(valid);
+      setCardIndex(0);
+      setShowAnswer(false);
+      setPage("Karteikarten");
+    }catch(e){setError(e.message);}
+    finally{setLoading(false);}
+  }
+
+  function startMic(){
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){
+      setError("Dein Browser unterstützt keine Spracheingabe. Bitte Chrome verwenden oder tippen.");
+      return;
+    }
+    const rec=new SR();
+    rec.lang="de-DE";
+    rec.interimResults=false;
+    rec.onresult=e=>send(e.results[0][0].transcript);
+    rec.onerror=()=>setError("Mikrofon konnte nicht verwendet werden. Bitte Berechtigung prüfen.");
+    rec.start();
+  }
+
+  const nav=<nav>{tools.map(t=>
+    <button key={t} className={page===t?"active":""} onClick={()=>setPage(t)}>{t}</button>
+  )}</nav>;
+
+  const board = boardTopic.toLowerCase().includes("pythag") ? (
+    <svg viewBox="0 0 600 330" role="img" aria-label="Rechtwinkliges Dreieck">
+      <path d="M100 260 L100 65 L390 260 Z" fill="rgba(124,92,255,.13)" stroke="#a78bfa" strokeWidth="5"/>
+      <path d="M100 230 L130 230 L130 260" fill="none" stroke="white" strokeWidth="3"/>
+      <text x="75" y="165" fill="white" fontSize="24">a</text>
+      <text x="240" y="290" fill="white" fontSize="24">b</text>
+      <text x="255" y="145" fill="white" fontSize="24">c</text>
+      <text x="420" y="105" fill="#c4b5fd" fontSize="25">a² + b² = c²</text>
+      <text x="420" y="145" fill="white" fontSize="17">Kathete² + Kathete²</text>
+      <text x="420" y="170" fill="white" fontSize="17">= Hypotenuse²</text>
+    </svg>
+  ) : boardTopic.toLowerCase().includes("strom") || boardTopic.toLowerCase().includes("elektr") ? (
+    <svg viewBox="0 0 600 330" role="img" aria-label="Einfacher Stromkreis">
+      <path d="M100 85 H480 V250 H100 Z" fill="none" stroke="#a78bfa" strokeWidth="5"/>
+      <path d="M100 145 H155 M190 145 H250" stroke="white" strokeWidth="4"/>
+      <path d="M155 115 V175 M190 125 V165" stroke="#fbbf24" strokeWidth="5"/>
+      <circle cx="350" cy="85" r="30" fill="none" stroke="#fbbf24" strokeWidth="4"/>
+      <path d="M330 65 L370 105 M370 65 L330 105" stroke="#fbbf24" strokeWidth="3"/>
+      <text x="115" y="215" fill="white" fontSize="20">Batterie</text>
+      <text x="320" y="145" fill="white" fontSize="20">Lampe</text>
+      <text x="100" y="300" fill="#c4b5fd" fontSize="22">Geschlossener Stromkreis</text>
+    </svg>
+  ) : (
+    <svg viewBox="0 0 600 330">
+      <rect x="55" y="40" width="490" height="250" rx="18" fill="#171a25" stroke="#a78bfa" strokeWidth="3"/>
+      <text x="300" y="150" textAnchor="middle" fill="white" fontSize="25">Deine Tafel</text>
+      <text x="300" y="190" textAnchor="middle" fill="#c4b5fd" fontSize="18">Wähle Pythagoras oder Elektrizität</text>
+    </svg>
+  );
+
+  return <div className="app">
+    <header>
+      <div className="brand">🎓 Study AI</div>
+      <span>Dein persönlicher Lernassistent</span>
+    </header>
+    {nav}
+    <main>
+      {page==="Übersicht" && <section>
+        <h1>Willkommen bei Study AI</h1>
+        <p>Was möchtest du heute lernen?</p>
+        <div className="tiles">{tools.slice(1).map(t=>
+          <button className="tile" onClick={()=>setPage(t)} key={t}>{t} ↗</button>
+        )}</div>
+      </section>}
+
+      {page==="AI Chat" && <section>
+        <h1>AI Chat</h1>
+        <div className="chat">
+          {messages.map((m,i)=><article className={m.role} key={i}>
+            <b>{m.role==="user"?"Du":"Study AI"}</b>
+            <div className="formatted" dangerouslySetInnerHTML={{__html:formatText(m.text)}}/>
+          </article>)}
+          {loading&&<p className="muted">Study AI denkt nach …</p>}
+        </div>
+        <div className="composer">
+          <input value={input} onChange={e=>setInput(e.target.value)}
+            onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Stelle deine Lernfrage …"/>
+          <button onClick={()=>send()}>Senden</button>
+        </div>
+      </section>}
+
+      {page==="Live Tutor" && <section>
+        <h1>Live Tutor</h1>
+        <p>Stell eine Frage – der Tutor erklärt und veranschaulicht sie an der Tafel.</p>
+        <div className="board">
+          <div className="boardtop">✏️ Digitale Tafel <span>Study AI</span></div>
+          {board}
+          <div className="boardcaption">Skizze zum Thema: {boardTopic}</div>
+        </div>
+        <label>Thema für die Tafel</label>
+        <input value={boardTopic} onChange={e=>setBoardTopic(e.target.value)} placeholder="z. B. Satz des Pythagoras"/>
+        <div className="row">
+          <button onClick={startMic}>🎙️ Sprechen</button>
+          <button className={voiceOn?"active":""} onClick={()=>setVoiceOn(v=>!v)}>
+            🔊 Sprachausgabe {voiceOn?"An":"Aus"}
+          </button>
+        </div>
+        <div className="composer">
+          <input value={input} onChange={e=>setInput(e.target.value)}
+            onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Frag deinen Tutor …"/>
+          <button onClick={()=>send()}>Fragen</button>
+        </div>
+        {messages.slice(-4).map((m,i)=><article className={m.role} key={i}>
+          <b>{m.role==="user"?"Du":"Tutor"}</b>
+          <div className="formatted" dangerouslySetInnerHTML={{__html:formatText(m.text)}}/>
+        </article>)}
+      </section>}
+
+      {["Lernzettel","Quiz","Schulaufgaben"].includes(page) && <section>
+        <h1>{page}</h1>
+        <label>Thema</label>
+        <input value={topic} onChange={e=>setTopic(e.target.value)}/>
+        <button disabled={loading} onClick={()=>generate(page)}>
+          {loading?"Wird erstellt …":`${page} erstellen`}
+        </button>
+        {result&&<div className="result formatted" dangerouslySetInnerHTML={{__html:formatText(result)}}/>}
+      </section>}
+
+      {page==="Karteikarten" && <section>
+        <h1>Karteikarten</h1>
+        <label>Thema</label>
+        <input value={topic} onChange={e=>setTopic(e.target.value)}/>
+        <button disabled={loading} onClick={makeCards}>
+          {loading?"Erstelle …":"Karteikarten erstellen"}
+        </button>
+        {cards.length>0&&<div className="flash" onClick={()=>setShowAnswer(v=>!v)}>
+          <small>{showAnswer?"ANTWORT":"FRAGE"} · {cardIndex+1}/{cards.length}</small>
+          <h2>{showAnswer?cards[cardIndex].answer:cards[cardIndex].question}</h2>
+          <p>Tippen zum Umdrehen</p>
+          <div className="row">
+            <button onClick={e=>{e.stopPropagation();setCardIndex(v=>Math.max(0,v-1));setShowAnswer(false)}}>Zurück</button>
+            <button onClick={e=>{e.stopPropagation();setCardIndex(v=>(v+1)%cards.length);setShowAnswer(false)}}>Weiter</button>
+          </div>
+        </div>}
+      </section>}
+
+      {page==="Lernplan" && <section>
+        <h1>Lernplan</h1>
+        <p>Plane deine nächste Lerneinheit.</p>
+        <input placeholder="Was möchtest du lernen?"/>
+        <p>Teile dein Thema in kleine Lerneinheiten und hake sie nach und nach ab.</p>
+      </section>}
+
+      {error&&<div className="error">⚠️ {error}<button onClick={()=>setError("")}>Schließen</button></div>}
+    </main>
+    <footer>Study AI · Lernen verständlich gemacht</footer>
+  </div>;
+}
+
+createRoot(document.getElementById("root")).render(<App/>);
+    
